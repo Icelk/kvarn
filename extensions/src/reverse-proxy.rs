@@ -33,7 +33,7 @@ pub mod async_bits {
                 read_done: false,
                 pos: 0,
                 cap: 0,
-                buf: std::vec::from_elem(0, 2048).into_boxed_slice(),
+                buf: vec![0; 2048].into_boxed_slice(),
             }
         }
         pub fn with_capacity(initialized: usize) -> Self {
@@ -41,7 +41,7 @@ pub mod async_bits {
                 read_done: false,
                 pos: 0,
                 cap: 0,
-                buf: std::vec::from_elem(0, initialized).into_boxed_slice(),
+                buf: vec![0; initialized].into_boxed_slice(),
             }
         }
 
@@ -196,20 +196,51 @@ pub enum ConnectionResponse {
         response: Response<Bytes>,
     },
 }
+const REQUEST_BODY_BUFFER_SIZE: usize = 1024 * 1024;
+
+async fn read_request_prefix(body: &mut Body) -> io::Result<(Bytes, Bytes)> {
+    let mut prefix = BytesMut::with_capacity(REQUEST_BODY_BUFFER_SIZE);
+    let mut overflow = Bytes::new();
+
+    while prefix.len() < REQUEST_BODY_BUFFER_SIZE {
+        let Some(chunk) = body.read_chunk().await? else {
+            break;
+        };
+        let copy_len = (REQUEST_BODY_BUFFER_SIZE - prefix.len()).min(chunk.len());
+        prefix.extend_from_slice(&chunk[..copy_len]);
+        if copy_len < chunk.len() {
+            overflow = chunk.slice(copy_len..);
+            break;
+        }
+    }
+
+    Ok((prefix.freeze(), overflow))
+}
+
 impl EstablishedConnection {
-    /// If the body is `max_len` or greater, you need to continue streaming the body. See
+    /// If the response body is `max_len` or greater, it is streamed. See
     /// [`ConnectionResponse::Partial`].
     pub async fn request<T: Debug>(
         &mut self,
         request: &Request<T>,
-        body: &[u8],
+        body_prefix: &[u8],
+        body_overflow: Bytes,
+        body_stream: &mut Body,
         timeout: Duration,
         max_len_without_stream_body: usize,
     ) -> Result<ConnectionResponse, GatewayError> {
         let mut buffered = tokio::io::BufWriter::new(&mut *self);
         debug!("Sending request");
-        trace!("data: {:?}", Bytes::copy_from_slice(body));
-        write::request(request, body, &mut buffered).await?;
+        trace!("data: {:?}", Bytes::copy_from_slice(body_prefix));
+        write::request_head(request, &mut buffered).await?;
+        buffered.write_all(body_prefix).await?;
+        if !body_overflow.is_empty() {
+            buffered.write_all(&body_overflow).await?;
+        }
+        while let Some(chunk) = body_stream.read_chunk().await? {
+            buffered.write_all(&chunk).await?;
+        }
+        buffered.flush().await?;
 
         debug!("Sent reverse-proxy request. Reading response.");
 
@@ -240,7 +271,7 @@ impl EstablishedConnection {
 
                     let len = if chunked {
                         u64::MAX
-                    } else if body.is_empty() {
+                    } else if body_prefix.is_empty() && body_overflow.is_empty() {
                         utils::get_body_length_response(&response, Some(request.method()))
                     } else {
                         utils::get_body_length_response(&response, None)
@@ -438,7 +469,9 @@ impl<'a, B: AsyncRead + AsyncWrite + Unpin> ByteProxy<'a, B> {
     }
 }
 
+/// Modifies the outgoing request and its buffered body prefix. Any streamed remainder is unchanged.
 pub type ModifyRequestFn = Arc<dyn Fn(&mut Request<()>, &mut Bytes, SocketAddr) + Send + Sync>;
+/// Selects the upstream using the request and up to the first 1 MiB of its body.
 pub type GetConnectionFn = Arc<dyn (Fn(&FatRequest, &Bytes) -> Option<Connection>) + Send + Sync>;
 
 /// Creates a new [`GetConnectionFn`] which always returns `kind`
@@ -591,8 +624,8 @@ impl Manager {
                       timeout: Duration,
                       rewrite_url: bool| {
                     let mut empty_req = utils::empty_clone_request(req);
-                    let mut bytes = return_status!(
-                        req.body_mut().read_to_bytes(1024 * 1024 * 16).await.ok(),
+                    let (mut bytes, body_overflow) = return_status!(
+                        read_request_prefix(req.body_mut()).await.ok(),
                         StatusCode::BAD_GATEWAY,
                         host
                     );
@@ -643,7 +676,14 @@ impl Manager {
                     // limit cached responses to 10 MB, otherwise stream body
                     let max_len = 10 * 1024 * 1024;
                     let result = connection
-                        .request(&empty_req, &bytes, *timeout, max_len)
+                        .request(
+                            &empty_req,
+                            &bytes,
+                            body_overflow,
+                            req.body_mut(),
+                            *timeout,
+                            max_len,
+                        )
                         .await;
                     let mut response = match result {
                         Ok(response) => {
@@ -754,16 +794,16 @@ impl Manager {
                                               chunked_body: Option<Bytes>| {
                                             let mut reader = if let Some(chunked_body) = chunked_body {
                                                 let reader = chain::chain(std::io::Cursor::new(chunked_body), connection);
-                                                let buffered = tokio::io::BufReader::with_capacity(64*1024, reader);
+                                                let buffered = tokio::io::BufReader::with_capacity(1024 * 1024, reader);
                                                 let decoder = async_chunked_transfer::Decoder::new(buffered);
                                                 MaybeChunked::Yes(decoder)
                                             }else {
                                                 MaybeChunked::No(connection)
                                             };
 
-                                            let mut buf = Vec::with_capacity(1024 * 64);
+                                            let mut buf = Vec::with_capacity(1024 * 1024);
                                             unsafe { buf.set_len(buf.capacity()) };
-                                            let mut i = 1u32;
+                                            let mut bytes_since_wait = 0;
                                             let mut pos = 0;
                                             loop {
                                                 // add 1 at the top to skip waiting for connection on first iter
@@ -783,19 +823,17 @@ impl Manager {
                                                             trace!("Break top!");
                                                             break;
                                                         }
-                                                        // one chunk is max 64kB (see buffer above)
-                                                        // we want to check connection status every, say, 10MB, to not
-                                                        // exhaust resources.
-                                                        // 10MB/64kB = 160
+                                                        // Wait for transport capacity about every 10 MiB to
+                                                        // avoid unbounded buffering on HTTP/2.
                                                         let data =
                                                             Bytes::copy_from_slice(&buf[..pos]);
                                                         trace!("Writing {:?}", data.len());
                                                         if data.len() < 10_000 {
                                                             trace!("data: {data:?}");
                                                         }
-                                                        let r = if i.is_multiple_of(160) {
-                                                            // to not just spew data in HTTP/2,
-                                                            // growing memory size to infinity!!!
+                                                        bytes_since_wait += data.len();
+                                                        let r = if bytes_since_wait >= 10 * 1024 * 1024 {
+                                                            bytes_since_wait = 0;
                                                             response_pipe
                                                                 .send_with_wait(
                                                                     data,
@@ -808,7 +846,6 @@ impl Manager {
                                                         };
                                                             trace!("senddone");
                                                         pos = 0;
-                                                        i = i.wrapping_add(1);
                                                         if read == 0 {
                                                             trace!("end break");
                                                             break;

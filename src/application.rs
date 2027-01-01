@@ -405,6 +405,8 @@ impl HttpConnection {
 
 mod request {
     use super::{Arc, Body, Bytes, Encryption, Error, Mutex, Request, io, response, utils};
+    #[cfg(feature = "http3")]
+    use bytes::BufMut;
 
     #[inline]
     pub(crate) async fn parse_http_1(
@@ -676,6 +678,49 @@ mod request {
                 }
             }
         }
+
+        /// Reads the next body chunk, returning `None` when the body is exhausted.
+        ///
+        /// Chunks are at most 1 MiB for byte-backed and HTTP/1 bodies. HTTP/2 and HTTP/3 return
+        /// the next transport-provided chunk.
+        ///
+        /// # Errors
+        ///
+        /// Returns errors from the underlying request body stream.
+        pub async fn read_chunk(&mut self) -> io::Result<Option<Bytes>> {
+            match self {
+                Self::Bytes(body) => {
+                    let chunk = body.read_n(1024 * 1024);
+                    Ok((!chunk.is_empty()).then_some(chunk))
+                }
+                Self::Http1(body) => body.read_chunk(1024 * 1024).await,
+                #[cfg(feature = "http2")]
+                Self::Http2(body) => loop {
+                    let Some(result) = body.data().await else {
+                        return Ok(None);
+                    };
+                    let data =
+                        result.map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+                    body.flow_control()
+                        .release_capacity(data.len())
+                        .expect("we're releasing what we received");
+                    if !data.is_empty() {
+                        return Ok(Some(data));
+                    }
+                },
+                #[cfg(feature = "http3")]
+                Self::Http3(body) => loop {
+                    let Some(data) = body.recv_data().await.map_err(Error::H3Stream)? else {
+                        return Ok(None);
+                    };
+                    let mut chunk = bytes::BytesMut::new();
+                    chunk.put(data);
+                    if !chunk.is_empty() {
+                        return Ok(Some(chunk.freeze()));
+                    }
+                },
+            }
+        }
     }
 }
 
@@ -746,6 +791,32 @@ mod response {
             // Don't return anything next time we are called!
             self.content_length = 0;
             Ok(buffer.freeze())
+        }
+
+        pub(crate) async fn read_chunk(&mut self, max_len: usize) -> io::Result<Option<Bytes>> {
+            let len = self.content_length.saturating_sub(self.offset).min(max_len);
+            if len == 0 {
+                return Ok(None);
+            }
+
+            let mut buffer = vec![0; len];
+            let read = match timeout(Duration::from_secs(30), self.read(&mut buffer)).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Reading of request body timed out.",
+                    ));
+                }
+            };
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Request body ended before its content length.",
+                ));
+            }
+            buffer.truncate(read);
+            Ok(Some(Bytes::from(buffer)))
         }
     }
     impl<R: AsyncRead + Unpin + Debug> Debug for Http1Body<R> {

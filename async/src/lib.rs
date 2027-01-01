@@ -180,14 +180,13 @@ pub mod write {
         Ok(())
     }
 
-    /// `writer` should be buffered.
+    /// Writes a HTTP/1 request's start line and headers, leaving the writer open for the body.
     ///
     /// # Errors
     ///
     /// Passes any errors from writing to `writer`.
-    pub async fn request<T>(
+    pub async fn request_head<T>(
         request: &Request<T>,
-        body: &[u8],
         mut writer: impl AsyncWrite + Unpin,
     ) -> io::Result<()> {
         let method = request.method().as_str().as_bytes();
@@ -199,11 +198,23 @@ pub mod write {
         let version = version(request.version());
 
         write_bytes!(writer, method, b" ", path, b" ", version, b"\r\n");
-
         headers(request.headers(), &mut writer).await?;
+        writer.write_all(b"\r\n").await?;
+        Ok(())
+    }
 
-        write_bytes!(writer, b"\r\n", body);
-
+    /// `writer` should be buffered.
+    ///
+    /// # Errors
+    ///
+    /// Passes any errors from writing to `writer`.
+    pub async fn request<T>(
+        request: &Request<T>,
+        body: &[u8],
+        mut writer: impl AsyncWrite + Unpin,
+    ) -> io::Result<()> {
+        request_head(request, &mut writer).await?;
+        writer.write_all(body).await?;
         writer.flush().await?;
         Ok(())
     }
