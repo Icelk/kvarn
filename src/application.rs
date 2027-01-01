@@ -459,7 +459,7 @@ mod request {
                     if {
                         let buffer: &mut BytesMut = &mut buffer;
                         let read: &mut usize = read;
-                        assert!(buffer.len() == *read);
+                        assert_eq!(buffer.len(), *read);
                         if buffer.len() == max_len {
                             return Err(Error::HeaderTooLong);
                         }

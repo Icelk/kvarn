@@ -249,7 +249,7 @@ pub mod read {
         max_len: usize,
         timeout: std::time::Duration,
     ) -> Result<usize, Error> {
-        assert!(buffer.len() == *read);
+        assert_eq!(buffer.len(), *read);
         if buffer.len() == max_len {
             return Err(Error::HeaderTooLong);
         }
