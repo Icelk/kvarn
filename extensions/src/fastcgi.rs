@@ -11,13 +11,15 @@ pub enum FastcgiError {
 pub async fn connect(
     connection: Connection,
     method: &str,
-    file_name: &str,
+    script_name: &str,
     file_path: &str,
     path: &str,
     query: Option<&str>,
     address: &SocketAddr,
     content_type: &str,
     headers: &HeaderMap,
+    uri_host: Option<&str>,
+    https: bool,
     body: &[u8],
 ) -> Result<Vec<u8>, FastcgiError> {
     // Create connection to FastCGI server
@@ -33,7 +35,7 @@ pub async fn connect(
     };
     let mut params = Params::default()
         .request_method(method)
-        .script_name(file_name)
+        .script_name(script_name)
         .script_filename(file_path)
         .request_uri(path)
         .document_uri(path)
@@ -46,6 +48,14 @@ pub async fn connect(
 
     if let Some(query) = query {
         params = params.query_string(query);
+    }
+
+    if https {
+        params.insert("HTTPS".into(), "on".into());
+        params.insert("REQUEST_SCHEME".into(), "https".into());
+    } else {
+        params.insert("HTTPS".into(), "off".into());
+        params.insert("REQUEST_SCHEME".into(), "http".into());
     }
 
     let param_headers: Vec<_> = headers
@@ -65,6 +75,14 @@ pub async fn connect(
         params.insert(Cow::Borrowed(name), Cow::Borrowed(value));
     }
 
+    // HTTP/2 requests have no `Host` header; the host is in the URI authority.
+    // PHP apps (e.g. ulogger) build absolute URLs from `HTTP_HOST`, so provide it.
+    if !params.contains_key("HTTP_HOST") {
+        if let Some(host) = uri_host {
+            params.insert("HTTP_HOST".into(), host.into());
+        }
+    }
+
     let request = kvarn_fastcgi_client::Request::new(params, body);
 
     match client.execute_once(request).await {
@@ -82,12 +100,6 @@ pub async fn from_prepare<T>(
     address: SocketAddr,
     connection: Connection,
 ) -> Result<Vec<u8>, Cow<'static, str>> {
-    let file_name = match parse::format_file_name(&path) {
-        Some(name) => name,
-        None => {
-            return Err(Cow::Borrowed("Error formatting file name!"));
-        }
-    };
     let file_path = match parse::format_file_path(&path) {
         Ok(name) => name,
         Err(_) => {
@@ -101,14 +113,21 @@ pub async fn from_prepare<T>(
         }
     };
 
+    let uri = request.uri();
+    // `SCRIPT_NAME` (and thus `PHP_SELF`) must be the URL path, not just the file
+    // name, so scripts can derive their base URL (e.g. ulogger's `BASE_URL`).
+    let script_name = uri.path();
+    let uri_host = uri.host();
+    let https = uri.scheme_str() == Some("https");
+
     // Fetch fastcgi server response.
     match connect(
         connection.clone(),
         request.method().as_str(),
-        file_name,
+        script_name,
         file_path,
-        request.uri().path(),
-        request.uri().query(),
+        uri.path(),
+        uri.query(),
         &address,
         request
             .headers()
@@ -116,6 +135,8 @@ pub async fn from_prepare<T>(
             .and_then(|header| header.to_str().ok())
             .unwrap_or(""),
         request.headers(),
+        uri_host,
+        https,
         body,
     )
     .await

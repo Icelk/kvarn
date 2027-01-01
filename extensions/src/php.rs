@@ -71,7 +71,30 @@ pub async fn mount_php_with_working_directory(
     let rewrite_capture = capture.clone();
     let file_capture = capture.clone();
     let file_rewrite_capture = capture.clone();
+    let index_capture = Arc::new(capture.clone());
     let file_working_directory = working_directory.clone();
+    // Folder requests (e.g. `/php-dir/`) should execute `index.php`.
+    // This has a higher priority than the "Expand . and /" prime (`-100`), which would
+    // otherwise append the host's `folder_default` (usually `index.html`).
+    extensions.add_prime(
+        prime!(request, _host, _, move |index_capture: Arc<String>| {
+            let uri = request.uri();
+            let path = uri.path();
+            if path.starts_with(index_capture.as_str()) && path.ends_with('/') {
+                let mut new_path = format!("{path}index.php");
+                if let Some(query) = uri.query() {
+                    new_path.push('?');
+                    new_path.push_str(query);
+                }
+                let mut parts = uri.clone().into_parts();
+                parts.path_and_query = Some(uri::PathAndQuery::from_maybe_shared(new_path).ok()?);
+                Uri::from_parts(parts).ok()
+            } else {
+                None
+            }
+        }),
+        extensions::Id::new(-50, "PHP folder index"),
+    );
     // add binding to just read file if it's not a .php file!
     mount_php(
         extensions,
