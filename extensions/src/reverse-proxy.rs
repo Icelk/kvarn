@@ -527,7 +527,9 @@ impl Manager {
                         uri::PathAndQuery::from_maybe_shared(Bytes::copy_from_slice(s.as_bytes()))
                             .unwrap();
                     parts.path_and_query = Some(short);
-                    parts.scheme = Some(uri::Scheme::HTTP);
+                    if parts.authority.is_some() {
+                        parts.scheme = Some(uri::Scheme::HTTP);
+                    }
                     // For unwrap, see ↑
                     let uri = Uri::from_parts(parts).unwrap();
                     *request.uri_mut() = uri;

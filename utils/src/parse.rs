@@ -891,7 +891,13 @@ pub fn headers(bytes: &Bytes) -> Result<(HeaderMap, usize), Error> {
                     let value = HeaderValue::from_maybe_shared(bytes.slice(value_start..pos - 1))
                         .ok()
                         .ok_or(Error::IllegalValue)?;
-                    headers.insert(name, value);
+                    // `set-cookie` is the only header allowed to repeat; all other
+                    // duplicates override (like before) to avoid smuggling games.
+                    if name == header::SET_COOKIE {
+                        headers.append(name, value);
+                    } else {
+                        headers.insert(name, value);
+                    }
                     parse_stage.next();
                     header_name_start = pos + 1;
                 }
