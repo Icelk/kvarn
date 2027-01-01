@@ -8,6 +8,7 @@
 //! other defined by their SNI (or `host` header in HTTP/1). If no host is matched,
 //! the request is dropped, like when a [unsecure connection is sent to a secure port](Host).
 
+#[allow(clippy::wildcard_imports)] // The nested prelude is intentional; see prelude.rs.
 use crate::prelude::{internals::*, *};
 #[cfg(feature = "https")]
 use rustls::{
@@ -867,7 +868,7 @@ impl Collection {
 
     /// Clears all response caches.
     #[inline]
-    #[allow(clippy::unused_async)] // API compat and future proofing
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)] // API compat and future proofing
     pub async fn clear_response_caches(&self, host_filter: Option<&str>) {
         for host in self.by_name.values().filter_map(HostValue::as_host) {
             if host_filter.is_some_and(|h| h != host.name) {
@@ -925,7 +926,7 @@ impl Collection {
     }
     /// Clears all file caches.
     #[inline]
-    #[allow(clippy::unused_async)] // API compat and future proofing
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)] // API compat and future proofing
     pub async fn clear_file_caches(&self, host_filter: Option<&str>) {
         for host in self.by_name.values().filter_map(HostValue::as_host) {
             if host_filter.is_some_and(|h| h != host.name) {

@@ -10,6 +10,7 @@
 //! println!("The currently mounted extensions: {:#?}", extensions);
 //! ```
 
+#[allow(clippy::wildcard_imports)] // The nested prelude is intentional; see prelude.rs.
 use crate::prelude::{internals::*, *};
 
 /// Used for the `server` header etc
@@ -750,6 +751,7 @@ impl Extensions {
         remove_sorted_list!(self.prime, id);
     }
     /// Get a reference to the [`Prime`] extensions.
+    #[must_use]
     pub fn get_prime(&self) -> &[(Id, Prime)] {
         &self.prime
     }
@@ -776,6 +778,7 @@ impl Extensions {
         remove_sorted_list!(self.prepare_fn, id);
     }
     /// Get a reference to the [`Prepare`] extensions using [predicates](If).
+    #[must_use]
     pub fn get_prepare_fn(&self) -> &[(Id, If, Prepare)] {
         &self.prepare_fn
     }
@@ -829,6 +832,7 @@ impl Extensions {
         remove_sorted_list!(self.package, id);
     }
     /// Get a reference to the [`Package`] extensions.
+    #[must_use]
     pub fn get_package(&self) -> &[(Id, Package)] {
         &self.package
     }
@@ -841,6 +845,7 @@ impl Extensions {
         remove_sorted_list!(self.post, id);
     }
     /// Get a reference to the [`Package`] extensions.
+    #[must_use]
     pub fn get_post(&self) -> &[(Id, Post)] {
         &self.post
     }

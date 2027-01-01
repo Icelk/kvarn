@@ -6,6 +6,7 @@
 //!
 //! The main type in this module is [`CompressedResponse`], a dynamically compressed
 //! response receiving correct headers and [`extensions`].
+#[allow(clippy::wildcard_imports)] // The nested prelude is intentional; see prelude.rs.
 use crate::prelude::{chrono::*, *};
 #[allow(unused_imports)]
 use std::cell::UnsafeCell;

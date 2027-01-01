@@ -4,6 +4,8 @@
 //! to enable seamless integration with the [`tokio`] runtime.
 //!
 //! Most of the code is a subset of [`tokio-rustls`](https://crates.io/crates/tokio-rustls)
+#[allow(clippy::wildcard_imports)]
+// The nested networking prelude is intentional; see prelude.rs.
 use crate::prelude::{networking::*, *};
 #[cfg(feature = "https")]
 use rustls::{ServerConfig, ServerConnection};
@@ -410,7 +412,7 @@ mod tokio_tls {
                     #[inline]
                     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
                         let mut buf = ReadBuf::new(buf);
-                        match Pin::new(&mut self.io).poll_read(self.cx, &mut buf) {
+                        match Pin::new(&mut *self.io).poll_read(self.cx, &mut buf) {
                             Poll::Ready(Ok(())) => Ok(buf.filled().len()),
                             Poll::Ready(Err(err)) => Err(err),
                             Poll::Pending => Err(io::ErrorKind::WouldBlock.into()),
@@ -512,7 +514,7 @@ mod tokio_tls {
                         }
                     }
 
-                    match Pin::new(&mut self.io).poll_flush(cx) {
+                    match Pin::new(&mut *self.io).poll_flush(cx) {
                         Poll::Pending => {
                             write_would_block = true;
                         }
@@ -661,7 +663,7 @@ mod tokio_tls {
                         Poll::Pending => return Poll::Pending,
                     }?;
                 }
-                Pin::new(&mut self.io).poll_flush(cx)
+                Pin::new(&mut *self.io).poll_flush(cx)
             }
 
             fn poll_shutdown(
@@ -674,7 +676,7 @@ mod tokio_tls {
                         Poll::Pending => return Poll::Pending,
                     }?;
                 }
-                Pin::new(&mut self.io).poll_shutdown(cx)
+                Pin::new(&mut *self.io).poll_shutdown(cx)
             }
         }
     }

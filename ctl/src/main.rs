@@ -262,7 +262,7 @@ async fn main() {
 
     let message = matches
         .get_many::<String>("args")
-        .and_then(|args| if args.len() == 0 { None } else { Some(args) })
+        .filter(|args| args.len() != 0)
         .map(|args| {
             args.fold(
                 {

@@ -3,6 +3,8 @@
 //! Mainly used for reading file internally in Kvarn.
 //! All functions return [`Bytes`] to be used in the Kvarn cache.
 
+#[allow(clippy::wildcard_imports)]
+// The nested filesystem prelude is intentional; see prelude.rs.
 use crate::prelude::{fs::*, *};
 
 /// Reads a file using a `cache`.

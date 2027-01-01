@@ -79,6 +79,8 @@ mod uring_udp;
 pub mod vary;
 pub mod websocket;
 
+#[allow(clippy::wildcard_imports)]
+// These purpose-built preludes are intentional; see prelude.rs.
 use prelude::{chrono::*, internals::*, networking::*, *};
 // When user only imports kvarn::* and not kvarn::prelude::*
 pub use error::{default as default_error, default_response as default_error_response};
@@ -1802,6 +1804,7 @@ impl PortDescriptor {
     /// This can be used to remove entries from the response & file cache.
     ///
     /// Remember, this collection can be the same as for any other port descriptor.
+    #[must_use]
     pub fn hosts(&self) -> &HostCollection {
         &self.data
     }

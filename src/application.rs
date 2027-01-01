@@ -8,6 +8,8 @@
 //! When accepting on the [`HttpConnection`], you get a [`FatRequest`]; a [`http::Request`] with a [`Body`].
 //! The [`Body`] is a stream providing the body of the request if you need it, to avoid unnecessary allocations.
 
+#[allow(clippy::wildcard_imports)]
+// The nested prelude is intentionally used throughout this module.
 use crate::prelude::{internals::*, *};
 pub use response::Http1Body;
 
@@ -725,6 +727,8 @@ mod request {
 }
 
 mod response {
+    #[allow(clippy::wildcard_imports)]
+    // The nested prelude is intentionally used throughout this module.
     use crate::prelude::{application::*, internals::*, *};
 
     /// A HTTP/1 body.

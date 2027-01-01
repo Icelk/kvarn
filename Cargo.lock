@@ -1316,7 +1316,6 @@ dependencies = [
  "colored",
  "env_logger",
  "kvarn_utils 0.6.0",
- "lazy_static",
  "log",
  "notify",
  "notify-debouncer-full",

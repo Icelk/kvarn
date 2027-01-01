@@ -5,6 +5,8 @@
 //! to pause execution till the server is shut down.
 //! It is also used to trigger a shutdown.
 #[cfg_attr(not(feature = "graceful-shutdown"), allow(unused_imports))]
+#[allow(clippy::wildcard_imports)]
+// The nested threading prelude is intentional; see prelude.rs.
 use crate::prelude::{threading::*, *};
 #[cfg(feature = "graceful-shutdown")]
 use atomic::{AtomicBool, AtomicIsize};
